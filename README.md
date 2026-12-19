@@ -1,89 +1,157 @@
+# Chillagoe High-As Cu-Sulphosalt Identification with XGBoost & SHAP
 
-# Mungana_&_RD
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![XGBoost](https://img.shields.io/badge/Model-XGBoost-189AB4)](https://xgboost.readthedocs.io/)
+[![SHAP](https://img.shields.io/badge/Explainability-SHAP-FF6F00)](https://shap.readthedocs.io/)
+[![scikit-learn](https://img.shields.io/badge/ML-scikit--learn-F7931E?logo=scikitlearn&logoColor=white)](https://scikit-learn.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Geo-data science case study with limited drill core count (n = 4), assessing the Cu mineralisation at Mungana and Red Dome (Chillagoe, NE QLD) using public GSQ data. The mine is being reopened and this case study focusses on quickly understanding the Cu mineralisation style and the recoverability risks to inform decisions on already available datasets.
+End-to-end **geochemical QA/QC audit, stoichiometric filtering, unsupervised lithofacies clustering, weighted XGBoost classification, and SHAP interpretability** on 10 cm Minalyzer ED-XRF drill-core scans across the Chillagoe Cu–Au skarn/breccia system (`Red Dome 997`, `MQ187`, `Mungana 883`, `Mungana 845`).
 
-The goal is to distinguish different types of Cu mineralisation: particularly ambiguous cases where high bulk-rock content of penalty elements (e.g., As in this particular study) coexist with discrete "clean" Cu minerals such as chalcopyrite (Figures 1 and 2).
+![High-grade copper-arsenic sulphide drill core from Red Dome 997 T054 at 402.7 m](figures/core_RD997_T054_402_7m.jpg)
+*Representative high-grade Cu–S–As sulphide interval from `Red Dome 997`, Tray `T054`, `402.7 m` (scale bar = 5 cm). Note: during the strict QA/QC audit (`Scan_recovery >= 85%`), this specific 10 cm scan (`Scan_recovery = 79.55%`) was excluded from model training so that every training and inference assay meets uniform data hygiene criteria.*
 
-These cases are hard to identify by simple thresholding, i.e. setting boolean rules such as (clean_Cu_mineralisation = [Cu_pct >= 1] & [As_ppm < 2000]) as there is significant variability among individual assays. 
+---
 
-In addition the factors (compositional in this case) that identify this particular type of mineralisation can be pinpointed.
+## Project Motivation & Geological Context
 
-So, this project applies simple and auditable machine learning (Scikit-learn PCA, XGBoost and SHAP) to flag potentially valuable high-grade Cu mineralised zones despite unusually high-arsenic. The mineralisation types then can be sorted each for the specific processing technique, or also set aside (i.e., the high-As Cu-oxide mineralisation type). This is also important for enviromental purpose to understand the nature of potential tailings and toxic elements contents and how they should be managed.
+In copper–arsenic skarn and breccia deposits, **arsenic deportment** drives both metallurgy and environmental risk:
+- **Primary Cu–S–As sulphides / sulphosalts** (e.g., enargite, tennantite, chalcopyrite–arsenopyrite) can often be separated via differential froth flotation.
+- **Oxidised high-As Cu-oxide / supergene zones** (`molar Cu > molar S`, `As >= 2,000 ppm`) bind arsenic within amorphous Fe/Cu-oxide matrices, creating severe hydrometallurgical and concentrate-penalty hazards.
 
-Data were collected with a Minalyzer™ at a 10 cm sampling interval on drill cores 845 and 883 (Mungana) and 187 and 997 (Red Dome).
-<img width="3210" height="3684" alt="chapter-12-mungana-red-dome_deposits_NEQ" src="https://github.com/user-attachments/assets/05ed30ff-8127-44fa-96c3-b6c89f20106a" />
-<figcaption><i>A map showing Mungana and Red Dome in the context of NE QLD. From GSQ report.</i></figcaption>
-<img width="981" height="1122" alt="JCU_29094_Lehrmann_2012_thesis" src="https://github.com/user-attachments/assets/cc563e35-4746-4c5e-86cd-38ac5bd5b0bd" />
-<figcaption><i>Figure 1: Cu-bearing mineralisation at Mungana. The focus is on (c), which contains both pure chalcopyrite and tennantite (tn), a Cu sulpharsenide evidencing that clean chalcopyrite does occur in the Mungana deposit. From Lehrmann (2012).</i></figcaption>
+This portfolio demonstrates a **QA/QC-first applied machine learning workflow**: instead of feeding raw core-scanner outputs straight into XGBoost, we audit the physical and spectral integrity of every assay first, quantify how cleaning overturns spurious anomalies, and use **SHAP beeswarm and partial dependence** (both with and without `Cu` & `As`) to verify that the model learns real ore chemistry rather than scanner artifacts.
 
-<img width="1235" height="1412" alt="JCU_29094_Lehrmann_2012_thesis-RD_min_type" src="https://github.com/user-attachments/assets/bee9e508-5cde-4c30-95d9-66b42bed0bd1" />
-<figcaption><i>Figure 2: Cu-bearing mineralisation at Red Dome. The focus is on (c) and (d), which contain pure chalcopyrite, discrete arsenopyrite (apy, an Fe sulpharsenide), and tennantite (tn, a Cu sulpharsenide) indicating that clean chalcopyrite also occurs at Red Dome. From Lehrmann (2012).</i></figcaption>
+---
 
-## 1. Limitations of a standard 4D plot
+## 1. Forensic Raw Data Hygiene Audit (`527` Raw → `351` Clean Assays)
 
-A standard Plotly 4D plot ("Cu vs Fe", with S and As coded to datapoint size and shade respectiviely) is used to assess Cu mineralisation types. While limited, it quickly highlights Cu mineralisation, display As when below the safety threshold (2,000 ppm), the pyrite tie-line from Escolme et al. (2017), high-risk to process oxide mineralisation with elevated As, and ambiguous cases (high-grade Cu, S, and As) that do not necessarily cluster together.
+Applying uniform QA/QC criteria across all `Cu >= 1.0 wt%` assays (`85% <= Scan_recovery_pct <= 110%`, `LT(secs) >= 3.0 s`, `Sum(measured elements) <= 100 wt%`) uncovered and fixed **six concrete data hygiene defects** (full details in [`reports/data_hygiene_audit_report.md`](reports/data_hygiene_audit_report.md)):
 
-<img width="1520" height="809" alt="low_As_scatterplot" src="https://github.com/user-attachments/assets/98a73674-9315-4e3e-8a3c-c10d33d5ac6d" />
-<figcaption><i>Figure 3: Data points (10 cm interval scans) containing less than 2,000 ppm As. </i></figcaption>
+| Defect Found | Root Cause & Impact | Remediation Applied |
+| :--- | :--- | :--- |
+| **1. Extreme `As` outlier (`471,308 ppm`)** | All **28/28** previously flagged `Mungana 845` Cu-oxide rows had `Scan_recovery < 85%` (`T029 356.0 m`: `4.09%` recovery, `0.43 s` live time; `355.9 m`: `521,141 ppm As`, `6.09%` recovery). | Uniform filter: `85% <= Scan_recovery <= 110%` & `LT >= 3.0 s` (`176` rejected, `351` retained; `9/12` curated `RD-997` positives retained). |
+| **2. Impossible mass closure (`> 100 wt%`)** | `9` raw `Mungana 845` rows exceeded `100 wt%` from measured un-oxidised elements alone (up to **`162.8 wt%`** at `T025 336.1 m`). | Hard physical closure filter: `elem_sum_wt <= 100.0 wt%`. |
+| **3. ED-XRF `Pb Lα ↔ As Kα` overlap** | `Pb Lα (10.551 keV)` and `As Kα (10.544 keV)` overlap strongly in high-Pb breccias. `12` clean rows carry `Pb >= 10,000 ppm`. | Explicit `Pb_As_Overlap_Flag` retained through inference and visually separated on plots. |
+| **4. Dropped sulfur-free (`S < MDL`) oxides** | `Moles_Cu > Moles_S` returned `False` on `S_pct = NaN`, silently hiding **5 pristine `MQ187` High-As Cu-oxide assays** (`Rec ~ 100%`, `LT > 6.1 s`). | Treated `S < MDL` as `Moles_S = 0` for the stoichiometric inequality and marked them as purple/gold diamonds. |
+| **5. Train/test BDL imputation shift** | Prior `lrEM` (`RD-997`) vs. multiplicative uniform (`other`) shifted BDL `Na_pct` medians **5.7×** (`0.47%` vs. `2.71%`), created exact `0.0` values, and caused sub-MDL tree splits. | Unified deterministic constant BDL replacement (`min(0.65 * median_MDL, 0.5 * min_observed)`) across all 4 holes. |
+| **6. Negative-class sampling variance** | Subsampling 12 random negatives risked dropping hard high-As skarn/oxide negatives in `RD-997`. | Trained on **all `9` clean positives + all `63` clean non-ore rows** (`N = 72`, `scale_pos_weight = 7.0`). |
 
-<img width="1520" height="809" alt="high_As_scatterplot" src="https://github.com/user-attachments/assets/547d06a7-acc1-4143-b844-b468d3147f33" />
-<figcaption><i>Figure 4: Data points (10 cm interval scans) containing more than 2,000 ppm As, and therefore potentially unsafe to process. Dashed line = Pyrite tie-line.</i></figcaption>
+![Data hygiene audit diagnostics](figures/01_data_hygiene_diagnostics.png)
 
-## 2. PCA on the highest-grade Cu-bearing drill core
+### Non-ML Stoichiometric Cu-Oxide High-As Filter (`As >= 2,000 ppm` & `molar Cu > S`)
 
-The main focus is Red Dome drill core 997, which has the highest Cu grade among the other 3 drill core from the deposit (RD187, Mungana_845, Mungana_883). A PCA and PCA biplot (scikit-learn) were generated on data points with Cu ≥ 1% (a typical economic cutoff) to evaluate the type of Cu mineralisation present (Figure 5).
+After cleaning, every spurious `Mungana 845` rubble spike disappears (`28 → 0`), peak clean `As` drops from `471,308 ppm` to **`40,057 ppm`**, and **5 genuine `S < MDL` Cu-oxides** in `MQ187` are recovered (`50` total clean flagged assays: `Mungana 883: 32`, `MQ187: 15`, `Red Dome 997: 3`, `Mungana 845: 0`).
 
-## 3. Feature selection and CoDA considerations
+![Clean downhole Cu-oxide High-As filter](figures/02_downhole_cu_oxide_high_as.png)
 
-Only rows with Cu ≥ 1% (or another chosen economic threshold) are retained in the target dataset. This avoids engineering additional features via `OneHotEncoder()` or `pandas.get_dummies()`, (i.e., a category column saying Cu>=1 equals 0 or 1) which would introduce multicollinearity, and overlap with the existing `Cu_pct` values label. Hence, replacing `Cu_pct` with a binarised encoding (0 for Cu_pct < 1%, 1 for Cu_pct ≥ 1%) would significantly distort the compositional data analysis (CoDA), particularly for data points where Cu is a major component (e.g., 20%). Data were subsequently scaled with CLR (from scikit-bio) which is the standard pipeline with CoDA and used in several applications of scikit-learn PCA (e.g., Wang et al., 2021).
+---
 
-<img width="1440" height="768" alt="RD_187_mineralisations" src="https://github.com/user-attachments/assets/1612a8d0-e846-40f7-ad2a-574987eacdf1" />
+## 2. Unsupervised Clustering, Weighted XGBoost & SHAP Interpretability
 
-<figcaption><i>Figure 5: PCA biplot of Cu mineralisation types in the Red Dome 997 drill core. Only data points with Cu ≥ 1% were selected. Arsenic content is colour-coded (yellow = high As). The oxides are associated with silica-bearing lithology (possibly garnets and micas, with less important calc-silicate component), while sulphides are associated with Ca-bearing lithologies (most likely marble and to a minor extent calc-silicates) </i></figcaption>
+### Model Summary (Clean Post-Hygiene Pipeline)
 
-<img width="3240" height="768" alt="23_RED_DOME_997_T054_402 7" src="https://github.com/user-attachments/assets/3cb02d6f-c5ae-482a-94f8-9751828e1593" />
-<figcaption><i>Figure 6:Example of the mineralisation Cu sulphide with high arsenic from drill core RD 997 (tray 054, depth -402.7 m). The tan mineral is garnet or wollastonite, the dark mineral is Fe oxide, the golden yellow mineral is chalcopyrite, the tiny millimetric shiny specks might be arsenopyrite.</i></figcaption>
+| Model | Features | Train Set (`RD-997`) | 5-Fold CV ROC AUC | PR AUC | Accuracy | Predictions |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Cross-Deposit XGBoost** | 8 shared elements | `9` pos vs. `63` neg (`spw=7.0`) | **`0.9965`** | `0.9798` | **`97.22%`** | `5 / 277` regional hits (**3 clean** `Mungana 883`, **2 Pb–As flagged** `MQ187`, `0` `Mungana 845`) |
+| **`RD-997` Full Chemistry** | 9 elements (`+Mo_ppm`) | `9` pos vs. `63` neg (`spw=7.0`) | **`0.9947`** | `0.9722` | **`97.22%`** | `11 / 74` (`9/9` curated positives recalled) |
+| **`RD-997` Proxy (No `Cu` & `As`)** | 7 proxy elements | `9` pos vs. `63` neg (`spw=7.0`) | **`0.8501`** | `0.4516` | **`88.89%`** | `12 / 74` (`9/9` curated positives recalled) |
 
+![Clean XGBoost cross-validation evaluation and gain importance](figures/06_xgboost_cv_evaluation.png)
 
-## 4. Handling below-detection and not-detected values
+### Regional SHAP Attribution (`N = 277` Clean Assays)
 
-Imputing below-detection and not-detected elements also raises issues if performed without checking carefully. Using MICE or LrEM with a mean MDL from the entire drillcore can produce chemically impossible data points. For instance, a pure marble sample with not detected (ND) Fe might be imputted with 2–5% Fe (the mean LOD of all XRF measurements in the overall drill core), which is not supported by imagery showing no Fe-associated hue.
-It may be a better option instead to cap a certain threshold the maximum value inserted by the imputter when in a specific row the respective MDL is absent.
+Mean `|SHAP|` rankings are virtually identical between the training hole (`RD-997`) and unseen regional cores (`MQ187`, `Mungana 883`, `Mungana 845`), confirming strong physical generalization: **`As_ppm` (`1.77` / `1.75`) > `S_pct` (`1.33` / `1.43`) > `Cu_pct` (`1.18` / `1.22`)**.
 
-Another alternative explored sideways, but not in this published project would be using a bootstrap method for ND and BDL elements capped at an arbitrarily low percentage such as 0.05 % when the element is in percent or 0.1 when the element is in ppm. These small numbers would not distort significantly the compositional data that would be then be recalculated, and it is still a more geochemically acceptable practice to assume a very small value when the instrument did not detect a specific element.
+![Regional SHAP beehive diagram across 277 clean assays](figures/09_regional_shap_beehive.png)
 
-## 5. Cluster of interest
+![Regional SHAP validation and downhole architecture](figures/11_regional_shap_validation_downhole.png)
 
-The goal is not to identify self-explanatory mineralisations types (low As, high Cu, either oxide or sulphide) that can be selected with simple boolean rules (e.g., ["As_ppm"] < 2000), but to identify and quantify the sulphide-bearing cluster cluster containing discrete chalcopyrite (or another pure Cu-bearing sulphide) despite high arsenic grade, and whether it is linked to specific lithologies.
+> **Metallurgical / QA/QC Caution**: The two flagged hits in `MQ187` (`T105`, `535.3 m` and `535.5 m`) contain **`~8.7 wt% Pb`**, triggering `Pb_As_Overlap_Flag = True` (`Pb Lα ↔ As Kα` overlap). Laboratory ICP-MS / ICP-OES confirmation is required before interpreting reported `As` there as pure Cu-sulphosalt. By contrast, **`Mungana 883` (`882.2–882.4 m`, `n = 3`)** is completely free of Pb interference (`Cu = 8.52–12.48 wt%`, `As = 9,290–40,057 ppm`).
 
-Combining the PCA biplot with clustering (K-means will be added) identifies four clusters of Cu mineralisation: sulphide and oxide types, each split into As-poor and As-rich subtypes.
+---
 
-The cluster of interest (Figure 5) is Cluster 2, which shows high-As but extremely high-grade Cu in sulphide form — i.e., discrete, "clean" sulphide mineralisation despite elevated arsenic. The remaining, As-poor clusters are more self-explanatory and can be identified more easily in the other drill cores from the same deposit (Mungana 845, 883 and RD 197) by setting in a script Cu, S, and As threshold values.
+## 3. Characterising the `(High Cu, High As)` Cluster Without `Cu` & `As`
 
-A robust PCA did not yield significantly different results.
+Omitting `Cu_pct` and `As_ppm` forces XGBoost (`RD-997`, `N = 74`) to identify the ore cluster strictly from co-genetic pathfinders and host-rock alteration chemistry:
 
-## 6. XGBoost and SHAP on other drillcores of the same deposit with training data from RD 187 drillcore to identify calcium-bearing Cu mineralisation hosts
+![SHAP beeswarm for 7-element proxy model omitting Cu and As](figures/14_rd997_shap_beeswarm_7elem_no_Cu_As.png)
 
-The tool chosen to classify the high-Cu and high-As clusters is XGBoost (eXtreme Gradient Boost) since it is relatively unaffected by different scales in data, and has already a significant record proving its effectivity in geochemistry machine learning studies (e.g., Yang et al., 2026). Since drillcore mineralisation data are spatially autocorrelated along the vertical dimension, using cross validation on the the same drill core reshuffled dataset would introduce spurious correlation leading to the model overperforming.
-XGBoost was trained on a dataset containing a small numbers of Minalyzer measurements (n=15) that contain the type of mineralisation to be identified on other drill cores (883, 845 and RD 197), in addition random datapoints with Cu_pct>=1 from the drillocore RD997 to have a balanced training dataset, have been added in the training dataset to avoid single class training and data leakage (i.e., adding random entries from the test drill cores). The practical goal is not achieving the recongnition of each datapoint in the other drillcores, rather it is assessing whether it is present in a specific mineralised zone and at which depths. This is for practicality, since this meter scale resolution is sufficient since extraction would occur on the meter-scale not on a decimetric one. In addition, mineralised zones might contain two types of mineralisation in a sub-metric interval, rendering mixing of different mineralisation inevitable when the rock is loaded into excavators. The purpose is then idenifying the depth and whether a mineralised zone contains the "ambiguous" mineralisation type.
+![SHAP partial dependence curves for all 7 proxy elements](figures/15_rd997_shap_partial_dependence_7elem_no_Cu_As.png)
 
-<img width="1659" height="947" alt="Cu_High_As_Sulph_DH" src="https://github.com/user-attachments/assets/36c62a3e-2ec8-497a-a9a1-6b8a500e98ca" />
-<figcaption><i>Figure 7: The identification of the Cu mineralisation with high As and high S in other drillcores. Notice that 845 contains none compatibly with extensive galena mienralisation unique to this drill core.</i></figcaption> 
+**Key Proxy Signature (Mean `|SHAP|`)**:
+1. **`S_pct` (`2.4031`, positive, split `~3.27 wt%`)** — primary discriminator separating sulfidic/sulphosalt ore from low-S Cu-oxides/carbonates.
+2. **`Fe_pct` (`0.3848`, positive window, split `~15.01 wt%`)** — Fe-bearing calc-silicate/sulfide gangue vs. Fe-poor calcite/marble.
+3. **`Mo_ppm` (`0.2506`, positive, split `~560 ppm`)** — co-genetic Cu–As–Mo endoskarn pathfinder.
+4. **`Ca_pct` (`0.1999`, inverse, split `~12.85 wt%`)** — dilutes ore in barren massive calcite/marble.
+5. **`K_pct` (`0.1802`, inverse, split `~0.0119 wt%`)** — separates K-depleted ore from potassic hornfels.
+6. **`Na_pct` (`0.1572`, inverse, genuine above-MDL split `~3.265 wt%`)** — cleanly isolates barren albite-altered intrusive rock (`Na > 3.27 wt%`) with zero sub-MDL noise!
+7. **`Mn_ppm` (`0.1114`, split `~1,070 ppm`)** — manganoan skarn gangue refinement.
 
-<img width="4500" height="3300" alt="downhole_stoichiometric_filter_all_drillcores" src="https://github.com/user-attachments/assets/a198841d-eeb9-45bd-9e51-c1981ffd35ac" />
-<figcaption><i>Figure 8: The oxide type Cu mineralisation with high As all drillcores.The occurrence of this kind of mineralisation adjacent to either low-As or High-As Cu suplhide bearing mineralisation (marked as 1 in Figure 5) constitute a processing risk, since the exctractable rock will contain several mineralisaiton types including high-As oxide and arsenides ones.</i></figcaption> 
+---
 
+## Quickstart
 
-### 7. SHAP of XGBoost on RD 997 Cu sulphide mineralisation
+```bash
+git clone <your-repo-url>
+cd chillagoe-sulphosalt-xgboost-shap
+pip install -r requirements.txt
 
-The mineralisation with high As and chalcopyrite is commonly associated with molybdnenum and iron. In the drill core iron is in part within magnetite (Fe3O4) while it is not clear if this magnetite might contain arsnenic as well.
+# Re-run all 6 stages end-to-end from bundled clean QA/QC tables
+python src/run_pipeline.py
 
-<img width="4130" height="2123" alt="RD_997_SHAP_beeswarm_no_Cu_As" src="https://github.com/user-attachments/assets/6760d8b6-fbe4-4d8a-bcd9-ade573f99d5e" />
-<figcaption><i>Figure 9: SHAP (beeswarm) showing which variables contribute to whether a mineralisation (or rather a XRF assay) is classified belonging to this particular type. 
+# Optional: rebuild clean CSVs from external raw Minalyzer XRF scans
+python src/01_data_hygiene_audit.py --raw-dir /path/to/raw_csvs
+```
 
+Open the interactive notebooks:
+- [`notebooks/01_High_As_Cu_Sulph_Training_XGBoost.ipynb`](notebooks/01_High_As_Cu_Sulph_Training_XGBoost.ipynb) — weighted training, 5-fold CV, and cross-deposit predictions.
+- [`notebooks/02_Regional_Drillcores_XGBoost_SHAP.ipynb`](notebooks/02_Regional_Drillcores_XGBoost_SHAP.ipynb) — regional SHAP beeswarm, per-drillhole comparisons, and Pb–As overlap diagnostics.
 
-## 8. Main takes
-The mineralisation at Mungana represents a challenging mineralisation to process given the high arsenic mienralisation, that contains high-grade Cu (>10 %).
-The main issue rather than the occurrence of high-As Cu-sulphide mineralisation is the close proximity < 1m along the drillhole of either high-As mineralisaiton (Fig. 7) and As-poor Cu mineralisation. This would require subsequent sorting if at the digging phase both kind of mienralisations are inadvetently mixed as the excavator heads are usually larger in width than 1 m.
-Additional, attention should be given of the acid generating potential of the sulphide mienralisations despite being hosted in part by calcium carbonate (marble), and the metal leaching potential of the oxide mineralisation types. Sb contents are not tracked in the data and would also needed particular attention in further case studies.
+---
+
+## Repository Structure
+
+```text
+chillagoe-sulphosalt-xgboost-shap/
+├── README.md
+├── LICENSE
+├── requirements.txt
+├── .gitignore
+├── data/
+│   ├── clean/          # QA/QC-cleaned tables (raw BDL, constant-imputed, clusters, depth limits)
+│   └── outputs/        # Rejected-row log, oxide filter CSV, model predictions & SHAP values
+├── src/
+│   ├── 01_data_hygiene_audit.py
+│   ├── 02_stoichiometric_oxide_filter.py
+│   ├── 03_hierarchical_clustering_rd997.py
+│   ├── 04_train_xgboost_and_predict.py
+│   ├── 05_shap_beehive_analysis.py
+│   ├── 06_shap_partial_dependence_rd997.py
+│   └── run_pipeline.py
+├── notebooks/
+│   ├── 01_High_As_Cu_Sulph_Training_XGBoost.ipynb
+│   └── 02_Regional_Drillcores_XGBoost_SHAP.ipynb
+├── models/             # Serialized XGBoost JSON models (8-elem, 9-elem, 7-elem proxy)
+├── figures/            # All 17 publication-ready diagnostic, clustering, SHAP & PDP plots + core photo
+└── reports/
+    └── data_hygiene_audit_report.md
+```
+
+---
+
+## Additional Figures Gallery
+
+| Stage | Figure |
+| :--- | :--- |
+| Clean Cu:S molar ratio & As profiles | [`figures/03_downhole_cu_s_molar_ratio_as.png`](figures/03_downhole_cu_s_molar_ratio_as.png) |
+| RD-997 Ward dendrogram & cluster profiles | [`figures/04_rd997_hierarchical_dendrogram.png`](figures/04_rd997_hierarchical_dendrogram.png) · [`figures/05_rd997_cluster_profiles.png`](figures/05_rd997_cluster_profiles.png) |
+| Regional downhole XGBoost predictions | [`figures/07_xgboost_regional_downhole_predictions.png`](figures/07_xgboost_regional_downhole_predictions.png) |
+| RD-997 8-elem & per-drillhole SHAP beeswarms | [`figures/08_rd997_shap_beehive_8elem.png`](figures/08_rd997_shap_beehive_8elem.png) · [`figures/10_regional_shap_by_drillcore.png`](figures/10_regional_shap_by_drillcore.png) |
+| RD-997 9-elem SHAP & partial dependence | [`figures/12_rd997_shap_beeswarm_9elem.png`](figures/12_rd997_shap_beeswarm_9elem.png) · [`figures/13_rd997_shap_partial_dependence_9elem.png`](figures/13_rd997_shap_partial_dependence_9elem.png) |
+| 1D ICE & 2D joint PDP (No Cu & As) | [`figures/16_rd997_2d_pdp_ice_7elem_no_Cu_As.png`](figures/16_rd997_2d_pdp_ice_7elem_no_Cu_As.png) |
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).

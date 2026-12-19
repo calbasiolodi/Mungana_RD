@@ -1,0 +1,11 @@
+numpy>=1.26
+pandas>=2.1
+scipy>=1.11
+scikit-learn>=1.4
+xgboost>=2.0
+shap>=0.45
+matplotlib>=3.8
+seaborn>=0.13
+nbformat>=5.9
+jupyter>=1.0
+Pillow>=10.0
